@@ -1,6 +1,7 @@
 ﻿using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System.Text;
+using DotNetEnv;
 
 namespace ExtractData
 {
@@ -8,27 +9,20 @@ namespace ExtractData
     {
         #region Variáveis de Configuração
 
-        public static string UserName
-        {
-            get; set;
-        }
-        public static string Modelo
-        {
-            get; set;
-        }
-        public static string ApiUrl
-        {
-            get; set;
-        }
-        public static string ApiKey
-        {
-            get; set;
-        }
+        public static string UserName { get; set; } = string.Empty;
+        
+        public static string Modelo { get; set; } = string.Empty;
+        
+        public static string ApiUrl { get; set; } = string.Empty;
+        
+        public static string ApiKey { get; set; } = string.Empty;
 
         #endregion
 
         static async Task Main(string[] args)
         {
+            Env.Load();
+
             UserName = Environment.GetEnvironmentVariable("OPENROUTER_USERNAME") ?? "Extension Project";
             Modelo = Environment.GetEnvironmentVariable("OPENROUTER_MODEL") ?? "google/gemini-2.5-flash-image-preview:free";
             ApiUrl = Environment.GetEnvironmentVariable("OPENROUTER_APIURL") ?? "https://openrouter.ai/api/v1/chat/completions";
@@ -37,17 +31,41 @@ namespace ExtractData
             Console.WriteLine("Inicializado com:");
             Console.WriteLine($"Modelo: {Modelo}");
             Console.WriteLine($"URL: {ApiUrl}");
+            Console.WriteLine();
 
+            // Extrair dados do RG
             List<string> imagens = new List<string>();
-            imagens.Add(@"C:\Users\dhonathan.campos\Downloads\f52aa10a-e01d-458e-8522-8bf976efb164.jpeg");
+            imagens.Add("documento-falso.webp");
 
-            //var result = await ExtrairTextoComPromptAsync("Que dia é hoje?");
-            //Console.WriteLine(result.ToString());
-            var resultimg = await ExtrairDadosComImagensAsync("Extraia o nome, cpf e a data de nascimento dessa imagem", imagens);
-            Console.WriteLine(resultimg.ToString());
+            Console.WriteLine("Processando documento...\n");
+            var resultimg = await ExtrairDadosComImagensAsync(
+                "Você é um especialista em OCR e extração de dados de documentos brasileiros. " +
+                "Analise CUIDADOSAMENTE este documento RG brasileiro e extraia TODAS as informações visíveis. " +
+                "Leia com atenção cada campo, principalmente o nome completo que está no verso do documento. " +
+                "IMPORTANTE: Leia EXATAMENTE o que está escrito, sem inventar nomes.",
+                imagens
+            );
+            
+            if (resultimg != null)
+            {
+                // Extrair apenas o conteúdo da mensagem do assistente
+                var content = resultimg["choices"]?[0]?["message"]?["content"]?.ToString();
+                
+                Console.WriteLine("=== DADOS EXTRAÍDOS ===");
+                Console.WriteLine(content ?? "Nenhum dado extraído.");
+                Console.WriteLine("=======================\n");
+                
+                Console.WriteLine("\n=== RESPOSTA COMPLETA DA API ===");
+                Console.WriteLine(resultimg.ToString());
+                Console.WriteLine("================================\n");
+            }
+            else
+            {
+                Console.WriteLine("Erro ao processar documento.");
+            }
         }
 
-        public static async Task<JObject> ExtrairTextoComPromptAsync(string prompt)
+        public static async Task<JObject?> ExtrairTextoComPromptAsync(string prompt)
         {
             var payload = new
             {
@@ -61,7 +79,7 @@ namespace ExtractData
             return await EnviarRequisicaoAsync(payload);
         }
 
-        public static async Task<JObject> ExtrairDadosComImagensAsync(string prompt, List<string> imagens)
+        public static async Task<JObject?> ExtrairDadosComImagensAsync(string prompt, List<string> imagens)
         {
             var contentList = new List<object>();
 
@@ -80,8 +98,19 @@ namespace ExtractData
             contentList.Add(new
             {
                 type = "text",
-                text = prompt + "\n\nRetorne os dados no seguinte formato JSON:\n" +
-                       "{ \"nome\": \"\", \"data_nascimento\": \"\", \"cpf\": \"\" }"
+                text = prompt + "\n\n" +
+                       "Retorne APENAS um JSON válido com os seguintes campos:\n" +
+                       "{\n" +
+                       "  \"nome_completo\": \"\",\n" +
+                       "  \"rg\": \"\",\n" +
+                       "  \"cpf\": \"\",\n" +
+                       "  \"data_nascimento\": \"\",\n" +
+                       "  \"naturalidade\": \"\",\n" +
+                       "  \"filiacao_mae\": \"\",\n" +
+                       "  \"filiacao_pai\": \"\",\n" +
+                       "  \"data_expedicao\": \"\"\n" +
+                       "}\n\n" +
+                       "IMPORTANTE: Leia EXATAMENTE o que está escrito no documento. Não invente informações."
             });
 
             var payload = new
@@ -96,7 +125,7 @@ namespace ExtractData
             return await EnviarRequisicaoAsync(payload);
         }
 
-        public static async Task<JObject> ExtrairDadosComPdfAsync(string prompt, string pdfPath)
+        public static async Task<JObject?> ExtrairDadosComPdfAsync(string prompt, string pdfPath)
         {
             if (!File.Exists(pdfPath))
                 throw new FileNotFoundException("Arquivo PDF não encontrado.", pdfPath);
@@ -134,7 +163,7 @@ namespace ExtractData
         }
 
 
-        private static async Task<JObject> EnviarRequisicaoAsync(object payload)
+        private static async Task<JObject?> EnviarRequisicaoAsync(object payload)
         {
             using var client = new HttpClient();
             client.DefaultRequestHeaders.Add("Authorization", $"Bearer {ApiKey}");
